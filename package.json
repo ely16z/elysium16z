@@ -1,0 +1,41 @@
+{
+  "name": "signet",
+  "version": "0.1.0",
+  "description": "Spending seals for AI agents — bounded USDC payments on Elysium Mainnet",
+  "scripts": {
+    "chain": "anvil --chain-id 99901 --port 8549 --silent",
+    "bootstrap:local": "tsx scripts/bootstrap-local.ts",
+    "web": "next dev -p 3141",
+    "dev": "concurrently -k -n chain,stack \"npm run chain\" \"tsx scripts/dev-stack.ts\"",
+    "build": "node scripts/prisma-setup.mjs generate && node scripts/prisma-sync.mjs && next build",
+    "start": "next start -p 3141",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck && vitest run",
+    "e2e": "tsx scripts/e2e-local.ts",
+    "db:push": "node scripts/prisma-setup.mjs db push",
+    "seals:backfill": "tsx scripts/seals-backfill.ts",
+    "seals:demo": "tsx scripts/seals-demo.ts",
+    "autopilot:demo": "tsx --env-file-if-exists=.env scripts/autopilot-demo.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "next": "^16.3.4",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "viem": "^2.56.3",
+    "zod": "^4.6.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
+    "@types/node": "^22.20.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "concurrently": "^10.0.5",
+    "prisma": "^6.19.3",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.23.13",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.0"
+  },
+  "private": true
+}

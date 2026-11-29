@@ -1,0 +1,183 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Humans and agents share one table (AgentPay pattern); agent-only fields are
+// nullable. Human private keys are NEVER stored — `encPrivKey` exists only
+// for AGENT rows and is AES-256-GCM encrypted.
+model User {
+  id         String   @id @default(uuid())
+  type       String // "HUMAN" | "AGENT"
+  username   String   @unique
+  address    String   @unique // checksummed 0x
+  avatarSeed String
+  createdAt  DateTime @default(now())
+
+  // agent-only
+  parentUserId String?
+  parent       User?     @relation("AgentOwner", fields: [parentUserId], references: [id])
+  agents       User[]    @relation("AgentOwner")
+  apiKeyHash   String?   @unique
+  encPrivKey   String?
+  perTxLimit   BigInt?
+  dailyLimit   BigInt?
+  paused       Boolean   @default(false)
+  revokedAt    DateTime?
+
+  // Seals privacy (spec §8): evaluated at read time, never written to Seal.
+  sealsPublic Boolean @default(true)
+
+  pairingTokens     PairingToken[]
+  transfersOut      Transfer[]       @relation("TransferFrom")
+  transfersIn       Transfer[]       @relation("TransferTo")
+  requestsMade      PaymentRequest[] @relation("Requester")
+  requestsToPay     PaymentRequest[] @relation("Payer")
+  friendshipsAsking Friendship[]     @relation("FriendRequester")
+  friendshipsAsked  Friendship[]     @relation("FriendAddressee")
+  webhooks          Webhook[]
+}
+
+model PairingToken {
+  id         String    @id @default(uuid())
+  tokenHash  String    @unique
+  humanId    String
+  human      User      @relation(fields: [humanId], references: [id])
+  agentName  String?
+  perTxLimit BigInt
+  dailyLimit BigInt
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+}
+
+model Transfer {
+  id          String    @id @default(uuid())
+  kind        String // "SEND" | "FUND" | "SWEEP" | "GAS_FUND" | "TOPUP" | "SWAP"
+  fromUserId  String?
+  fromUser    User?     @relation("TransferFrom", fields: [fromUserId], references: [id])
+  toUserId    String?
+  toUser      User?     @relation("TransferTo", fields: [toUserId], references: [id])
+  fromAddress String
+  toAddress   String
+  amountMicro BigInt
+  token       String // "USDG" | "ETH" | "<TICKER>" (SWAP input side; USDG for a buy, the stock token for a sell)
+  memo        String?
+  status      String // "PENDING" | "CONFIRMED" | "FAILED"
+  txHash      String?   @unique
+  blockNumber BigInt?
+  requestId   String?
+  createdAt   DateTime  @default(now())
+  confirmedAt DateTime?
+  seal        Seal?
+
+  // Autopilot (spec §4). All nullable so pre-Autopilot rows stay valid; only
+  // populated when kind = "SWAP". `token` remains the input side so daily-cap
+  // accounting keeps its meaning (see spec §6).
+  outputToken       String? // ticker of the received asset
+  outputAmountMicro BigInt? // actual amount received once confirmed
+  quoteAmountOut    BigInt? // amount the quoter promised at prepare time
+  feeTierBps        Int? // 500 | 3000 | 10000 — the Uniswap v3 tier that filled
+
+  @@index([fromUserId, kind, token, status, createdAt])
+  @@index([toUserId, createdAt])
+}
+
+model PaymentRequest {
+  id          String    @id @default(uuid())
+  requesterId String
+  requester   User      @relation("Requester", fields: [requesterId], references: [id])
+  payerId     String
+  payer       User      @relation("Payer", fields: [payerId], references: [id])
+  amountMicro BigInt
+  memo        String?
+  status      String // "PENDING" | "PAID" | "DISMISSED"
+  transferId  String?
+  createdAt   DateTime  @default(now())
+  resolvedAt  DateTime?
+
+  @@index([payerId, status])
+  @@index([requesterId, status])
+}
+
+model Friendship {
+  id          String   @id @default(uuid())
+  requesterId String
+  requester   User     @relation("FriendRequester", fields: [requesterId], references: [id])
+  addresseeId String
+  addressee   User     @relation("FriendAddressee", fields: [addresseeId], references: [id])
+  status      String // "PENDING" | "ACCEPTED" | "DECLINED"
+  createdAt   DateTime @default(now())
+
+  @@unique([requesterId, addresseeId])
+}
+
+model Webhook {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  url       String
+  encSecret String
+  events    String // csv of event types, or "*"
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  deliveries WebhookDelivery[]
+}
+
+model WebhookDelivery {
+  id          String    @id @default(uuid())
+  webhookId   String
+  webhook     Webhook   @relation(fields: [webhookId], references: [id])
+  event       String
+  payload     String
+  attempts    Int       @default(0)
+  status      String // "PENDING" | "DELIVERED" | "FAILED"
+  lastError   String?
+  createdAt   DateTime  @default(now())
+  deliveredAt DateTime?
+}
+
+model SiweNonce {
+  id        String    @id @default(uuid())
+  nonce     String    @unique
+  purpose   String // "LOGIN" | "CONFIRM"
+  address   String?
+  expiresAt DateTime
+  usedAt    DateTime?
+}
+
+// Signet Seals — a deterministic collectible per on-chain transfer (spec §4).
+// Rows are never rescored: `rarityVersion` pins the function that produced
+// `score`. Ordinals are chain-order and unique per kind; a race appends with
+// `ordinalRaced = true` rather than renumbering anything already public.
+model Seal {
+  id            String    @id @default(uuid())
+  kind          String // "PAYMENT" | "TOKEN"
+  txHash        String
+  logIndex      Int       @default(0)
+  blockNumber   BigInt
+  blockTime     DateTime
+  fromAddress   String
+  toAddress     String
+  amount        String // base units as a decimal string (6dp USDG / 18dp sig17z)
+  tokenSymbol   String // "USDG" | "sig17z"
+  ordinal       Int // 1-based chain-order position within its kind
+  ordinalRaced  Boolean   @default(false)
+  score         Int
+  tier          String // COMMON | UNCOMMON | RARE | EPIC | LEGENDARY
+  traits        String // JSON array of { key, family, points }
+  rarityVersion Int       @default(1)
+  transferId    String?   @unique
+  transfer      Transfer? @relation(fields: [transferId], references: [id])
+  createdAt     DateTime  @default(now())
+
+  @@unique([txHash, logIndex])
+  @@unique([kind, ordinal])
+  @@index([tier, blockTime])
+  @@index([score])
+}

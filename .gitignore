@@ -1,0 +1,25 @@
+# deps / build
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# env & secrets — never commit real keys (.env.example is the only exception)
+.env*
+!.env.example
+
+# databases
+*.db
+*.db-journal
+dev.db*
+test.db*
+
+# misc
+.DS_Store
+npm-debug.log*
+
+# derived Prisma schema (provider swapped for Postgres)
+prisma/.generated/
+.vercel
+.env*.local
